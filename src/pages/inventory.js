@@ -1,4 +1,4 @@
-import { searchInventory, createInventoryAdjustment, createInventoryRestock, createItemProduct, editItemProduct, getProductByBarcode, getProductSalesHistory, downloadLowStockExcel } from "../api/inventory";
+import { searchInventory, createInventoryAdjustment, createInventoryRestock, createItemProduct, editItemProduct, getProductByBarcode, getProductSalesHistory, downloadLowStockExcel, getProductAlternatives } from "../api/inventory";
 import { getProviders, getSections, getLabNames, getMethodNames } from "../api/getLists";
 import { getUser } from "../utils/storage";
 import { resendLatestReport } from "../api/cashcut";
@@ -194,6 +194,14 @@ export async function renderInventory(container) {
                             <input type="checkbox" id="new-product-is-service" />
                             <label for="new-product-is-service">Es servicio (no descuenta stock)</label>
                         </div>
+                        <div class="form-group full">
+                            <label for="new-product-alt-search">Alternos</label>
+                            <div class="alt-picker" id="new-product-alt-picker">
+                                <input type="text" id="new-product-alt-search" placeholder="Buscar producto por nombre, fórmula o código..." autocomplete="off"/>
+                                <div class="alt-picker-results hidden"></div>
+                            </div>
+                            <div class="alt-chips" id="new-product-alt-chips"></div>
+                        </div>
                     </div>
 
                     <!-- Editar producto -->
@@ -247,6 +255,14 @@ export async function renderInventory(container) {
                         <div class="form-group full checkbox-group">
                             <input type="checkbox" id="edit-product-is-service" />
                             <label for="edit-product-is-service">Es servicio (no descuenta stock)</label>
+                        </div>
+                        <div class="form-group full">
+                            <label for="edit-product-alt-search">Alternos</label>
+                            <div class="alt-picker" id="edit-product-alt-picker">
+                                <input type="text" id="edit-product-alt-search" placeholder="Buscar producto por nombre, fórmula o código..." autocomplete="off"/>
+                                <div class="alt-picker-results hidden"></div>
+                            </div>
+                            <div class="alt-chips" id="edit-product-alt-chips"></div>
                         </div>
                     </div>
 
@@ -320,6 +336,135 @@ export async function renderInventory(container) {
     const cancelBtn = document.getElementById("modal-cancel-btn");
 
     let currentMode = null;
+
+    function escapeHtml(str) {
+        return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    // Searchable dropdown of existing products + chips of registered alternatives
+    function createAltPicker(prefix) {
+        const root = document.getElementById(`${prefix}-alt-picker`);
+        const input = document.getElementById(`${prefix}-alt-search`);
+        const resultsEl = root.querySelector(".alt-picker-results");
+        const chipsEl = document.getElementById(`${prefix}-alt-chips`);
+        let selected = [];
+        let excludeId = null;
+        let debounce = null;
+        let requestSeq = 0;
+        let loaded = true;
+
+        function label(p) {
+            const extra = [p.formula, p.lab_name, p.content].filter(Boolean).map(escapeHtml).join(" · ");
+            return `${escapeHtml(p.name)}${extra ? ` <small>${extra}</small>` : ""}`;
+        }
+
+        function renderChips() {
+            if (!selected.length) {
+                chipsEl.innerHTML = `<span class="alt-chips-empty">Sin alternos registrados</span>`;
+                return;
+            }
+            chipsEl.innerHTML = selected.map(p => `
+                <span class="alt-chip" data-id="${p.id}">
+                    ${label(p)}
+                    <button type="button" title="Quitar alterno">&times;</button>
+                </span>`).join("");
+            chipsEl.querySelectorAll(".alt-chip button").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const id = Number(btn.closest(".alt-chip").dataset.id);
+                    selected = selected.filter(p => p.id !== id);
+                    renderChips();
+                });
+            });
+        }
+
+        function addSelected(list) {
+            const taken = new Set(selected.map(p => p.id));
+            list.forEach(p => {
+                if (p.id !== excludeId && !taken.has(p.id)) {
+                    selected.push(p);
+                    taken.add(p.id);
+                }
+            });
+            renderChips();
+        }
+
+        function hideResults() {
+            resultsEl.classList.add("hidden");
+            resultsEl.innerHTML = "";
+        }
+
+        async function runSearch() {
+            const q = input.value.trim();
+            if (!q) { hideResults(); return; }
+            const seq = ++requestSeq;
+            try {
+                const result = await searchInventory(q, false, 0);
+                if (seq !== requestSeq) return;
+                const taken = new Set(selected.map(p => p.id));
+                const items = result.items.filter(p => p.id !== excludeId && !taken.has(p.id));
+                resultsEl.innerHTML = items.length
+                    ? items.map((p, i) => `<div class="alt-picker-option" data-i="${i}">${label(p)}</div>`).join("")
+                    : `<div class="alt-picker-empty">Sin resultados</div>`;
+                resultsEl.classList.remove("hidden");
+                resultsEl.querySelectorAll(".alt-picker-option").forEach(opt => {
+                    // mousedown so it fires before the input blur hides the list
+                    opt.addEventListener("mousedown", async (e) => {
+                        e.preventDefault();
+                        const p = items[Number(opt.dataset.i)];
+                        addSelected([{ id: p.id, name: p.name, formula: p.formula, lab_name: p.lab_name, content: p.content }]);
+                        input.value = "";
+                        hideResults();
+                        // Alternatives are transitive: bring in the picked product's own alternatives too
+                        try {
+                            addSelected(await getProductAlternatives(p.id));
+                        } catch { /* group will still be merged by the backend on save */ }
+                    });
+                });
+            } catch {
+                hideResults();
+            }
+        }
+
+        input.addEventListener("input", () => {
+            clearTimeout(debounce);
+            debounce = setTimeout(runSearch, 250);
+        });
+        input.addEventListener("focus", () => { if (input.value.trim()) runSearch(); });
+        input.addEventListener("blur", () => setTimeout(hideResults, 150));
+
+        return {
+            reset(productId = null) {
+                excludeId = productId;
+                loaded = true;
+                selected = [];
+                input.value = "";
+                hideResults();
+                renderChips();
+            },
+            async load(productId) {
+                this.reset(productId);
+                loaded = false;
+                chipsEl.innerHTML = `<span class="alt-chips-empty">Cargando alternos...</span>`;
+                let list = null;
+                try {
+                    list = await getProductAlternatives(productId);
+                } catch {
+                    chipsEl.innerHTML = `<span class="alt-chips-empty">No se pudieron cargar los alternos</span>`;
+                }
+                if (excludeId !== productId || !list) return;
+                selected = list;
+                loaded = true;
+                renderChips();
+            },
+            // null = alternatives not loaded yet -> backend leaves them untouched
+            getIds() {
+                return loaded ? selected.map(p => p.id) : null;
+            },
+        };
+    }
+
+    const newAltPicker = createAltPicker("new-product");
+    const editAltPicker = createAltPicker("edit-product");
 
     function hideAllFields() {
         adjustmentFields.classList.add("hidden");
@@ -562,6 +707,7 @@ export async function renderInventory(container) {
         createExpirationEl.value = "";
         createContentEl.value = "";
         createIsServiceEl.checked = false;
+        newAltPicker.reset();
         confirmBtn.textContent = "Crear";
         cancelBtn.textContent = "Cancelar";
         clearModalMessage();
@@ -587,6 +733,7 @@ export async function renderInventory(container) {
         editSectionEl.value = String(product.section_id ?? "");
         editContentEl.value = product.content || "";
         editIsServiceEl.checked = product.is_service || false;
+        editAltPicker.load(product.id);
         confirmBtn.textContent = "Guardar";
         cancelBtn.textContent = "Cancelar";
         clearModalMessage();
@@ -670,7 +817,8 @@ export async function renderInventory(container) {
                     lot: createLotEl.value.trim(),
                     expiration_date: createExpirationEl.value || null,
                     content: createContentEl.value.trim() || null,
-                    is_service: createIsServiceEl.checked
+                    is_service: createIsServiceEl.checked,
+                    alternatives: newAltPicker.getIds()
                 };
                 await createItemProduct(payload);
                 openNewProductModal();
@@ -690,7 +838,8 @@ export async function renderInventory(container) {
                     section_id: Number(editSectionEl.value),
                     provider_id: Number(editProviderEl.value),
                     content: editContentEl.value.trim() || null,
-                    is_service: editIsServiceEl.checked
+                    is_service: editIsServiceEl.checked,
+                    alternatives: editAltPicker.getIds()
                 };
                 await editItemProduct(payload);
                 closeModal();

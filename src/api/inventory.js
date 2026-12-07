@@ -94,3 +94,7 @@ export async function downloadLowStockExcel() {
     a.click();
     URL.revokeObjectURL(url);
 }
+
+export async function getProductAlternatives(productId) {
+    return await apiFetch(`/inventory/alternatives/${productId}`, { method: "GET" });
+}

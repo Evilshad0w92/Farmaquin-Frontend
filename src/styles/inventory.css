@@ -227,3 +227,85 @@
 .modal-message.success {
   color: #15803d;
 }
+/* ---- Alternos (product alternatives picker) ---- */
+.alt-picker {
+  position: relative;
+}
+
+.alt-picker-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 220px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+  margin-top: 2px;
+}
+
+.alt-picker-results.hidden {
+  display: none;
+}
+
+.alt-picker-option {
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 13px;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.alt-picker-option:hover {
+  background: #eff6ff;
+}
+
+.alt-picker-option small,
+.alt-chip small {
+  color: #6b7280;
+}
+
+.alt-picker-empty {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.alt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.alt-chips-empty {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.alt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 999px;
+  padding: 4px 6px 4px 10px;
+  font-size: 12px;
+}
+
+.alt-chip button {
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.alt-chip button:hover {
+  color: #dc2626;
+}
